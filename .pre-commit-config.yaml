@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+repos:
+  - repo: https://github.com/pre-commit/mirrors-clang-format
+    rev: v18.1.8
+    hooks:
+      - id: clang-format
+        types_or: [c, c++]
+  - repo: local
+    hooks:
+      - id: clean-room-gate
+        name: Clean-Room Gate
+        entry: python3 scripts/check_clean_room.py
+        language: system
+        pass_filenames: false

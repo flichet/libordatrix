@@ -1,0 +1,18 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#ifndef ODX_TEST_FIXTURE_USER_CFG_H
+#define ODX_TEST_FIXTURE_USER_CFG_H
+
+/* Custom node configuration fixture isolating smaller MTU and longer UTF-8 names. */
+#define ODX_DEFAULT_FRAME_SIZE 256U
+#define ODX_LINK_NAME_MAX 64U
+#define ODX_LINK_REMOTE_NAME_MAX 128U
+#define ODX_ENUM_NAME_MAX 48U
+#define ODX_ENUM_MAX_ITEMS 16U
+#define ODX_LINK_LOG_MAX_TEXT 128U
+#define ODX_DEFAULT_DGRAM_TTL_MS 250U
+#define ODX_DEFAULT_REQ_TIMEOUT_MS 750U
+#define ODX_LINK_MAX_PENDING_EVENTS 4U
+#define ODX_LINK_EVENT_MAX_RETRIES 8U
+#define ODX_CRC32C_SMALL_TABLE 1
+
+#endif /* ODX_TEST_FIXTURE_USER_CFG_H */

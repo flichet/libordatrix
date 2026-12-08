@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: Apache-2.0
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '23 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: Analyze C/C++
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Configure CodeQL build and pre-build third-party test frameworks
+        run: |
+          SUDO=""; if [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
+          $SUDO apt-get update
+          $SUDO apt-get install -y --no-install-recommends build-essential cmake ninja-build
+          cmake -S . -B build-codeql -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DODX_BUILD_TESTS=ON -DODX_BUILD_EXAMPLES=ON \
+            -DODX_BUILD_FUZZ=OFF -DODX_BUILD_BENCHMARKS=OFF
+          cmake --build build-codeql --target unity gtest gtest_main -j
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: c-cpp
+          build-mode: manual
+          queries: security-extended
+          config: |
+            paths-ignore:
+              - build-codeql/**
+              - '**/_deps/**'
+      - name: Build core and adapters for CodeQL
+        run: cmake --build build-codeql -j
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: "/language:c-cpp"

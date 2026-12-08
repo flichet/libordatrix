@@ -1,0 +1,17 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#ifndef ODX_TEST_FIXTURE_USER_CFG_MAX_H
+#define ODX_TEST_FIXTURE_USER_CFG_MAX_H
+
+/* Extreme-bounds fixture exercising smallest MTU (64 B) with maximum name ceilings (256 B). */
+#define ODX_DEFAULT_FRAME_SIZE 64U
+#define ODX_LINK_NAME_MAX 256U
+#define ODX_LINK_REMOTE_NAME_MAX 256U
+#define ODX_ENUM_NAME_MAX 128U
+#define ODX_ENUM_MAX_ITEMS 64U
+#define ODX_SESSION_IDEMPOTENT_SLOTS 64U
+#define ODX_LINK_MAX_PENDING_SINGLE 32U
+#define ODX_LINK_MAX_PENDING_EVENTS 32U
+#define ODX_LINK_EVENT_MAX_RETRIES 32U
+#define ODX_CRC32C_SMALL_TABLE 1
+
+#endif /* ODX_TEST_FIXTURE_USER_CFG_MAX_H */

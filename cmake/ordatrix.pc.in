@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+prefix=@ODX_PC_PREFIX@
+exec_prefix=${prefix}
+libdir=@ODX_PC_LIBDIR@
+includedir=@ODX_PC_INCLUDEDIR@
+
+Name: @ODX_PC_NAME@
+Description: @ODX_PC_DESCRIPTION@
+Version: @PROJECT_VERSION@
+URL: @PROJECT_HOMEPAGE_URL@
+@ODX_PC_REQUIRES_LINE@Libs: @ODX_PC_LIBS@
+@ODX_PC_LIBS_PRIVATE_LINE@Cflags: -I${includedir}@ODX_PC_CFLAGS_EXTRA@

@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Verify, Package & Publish Release
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install release build and packaging tools
+        run: |
+          SUDO=""; if [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
+          $SUDO apt-get update
+          $SUDO apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build python3 doxygen graphviz zip
+      - name: Verify tag matches project version and run Clean-Room Gate
+        run: |
+          python3 - << 'PY'
+          import os, re, sys
+          tag = os.environ["GITHUB_REF_NAME"]
+          if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
+              sys.exit(f"Invalid release tag format: {tag}")
+          ver = tag[1:]
+          cmk = open("CMakeLists.txt", encoding="utf-8").read()
+          m = re.search(r"project\s*\(\s*ordatrix\b.*?\bVERSION\s+(\d+\.\d+\.\d+)", cmk, re.DOTALL)
+          if not m or m.group(1) != ver:
+              sys.exit(f"Tag {tag} does not match CMakeLists.txt version {m.group(1) if m else None}")
+          hdr = open("include/ordatrix/odx_version.h", encoding="utf-8").read()
+          parts = [re.search(rf"#define\s+ODX_VERSION_{k}_NUM\s+(\d+)", hdr) for k in ("MAJOR", "MINOR", "PATCH")]
+          if any(p is None for p in parts):
+              sys.exit("Failed to parse include/ordatrix/odx_version.h")
+          hver = ".".join(p.group(1) for p in parts)
+          if hver != ver:
+              sys.exit(f"Tag {tag} does not match odx_version.h {hver}")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_f:
+              env_f.write(f"ODX_REL_VER={ver}\n")
+          print(f"Verified release version {ver}")
+          PY
+          python3 scripts/check_clean_room.py
+      - name: Build & test release preset
+        run: |
+          cmake --preset release
+          cmake --build --preset release -j
+          ctest --preset release --output-on-failure
+      - name: Generate archives, Doxygen docs & SHA256SUMS
+        run: |
+          mkdir -p dist
+          git archive --format=tar.gz --prefix="libordatrix-${ODX_REL_VER}/" \
+            -o "dist/libordatrix-${ODX_REL_VER}-src.tar.gz" HEAD
+          git archive --format=zip --prefix="libordatrix-${ODX_REL_VER}/" \
+            -o "dist/libordatrix-${ODX_REL_VER}-src.zip" HEAD
+          (cd build-release && cpack -G "TGZ;ZIP")
+          find build-release -maxdepth 1 \( -name '*.tar.gz' -o -name '*.zip' \) -exec cp {} dist/ \;
+          doxygen Doxyfile
+          tar -czf "dist/libordatrix-${ODX_REL_VER}-apidocs.tar.gz" -C build-docs html
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+      - name: Extract release notes
+        run: |
+          python3 - << 'PY'
+          import os, re, sys
+          ver = os.environ["ODX_REL_VER"]
+          if not os.path.isfile("CHANGELOG.md"):
+              sys.exit("CHANGELOG.md not found")
+          text = open("CHANGELOG.md", encoding="utf-8").read()
+          m = re.search(rf"^##\s+\[?{re.escape(ver)}\]?.*?\n(.*?)(?=^##\s+|\Z)", text, re.MULTILINE | re.DOTALL)
+          if not m or not m.group(1).strip():
+              sys.exit(f"CHANGELOG.md lacks a non-empty '## [{ver}]' or '## {ver}' section")
+          notes = m.group(1).strip() + "\n"
+          with open("/tmp/release-notes.md", "w", encoding="utf-8", newline="\n") as fh:
+              fh.write(notes)
+          PY
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/* \
+            --title "Ordatrix ${GITHUB_REF_NAME}" \
+            --notes-file /tmp/release-notes.md

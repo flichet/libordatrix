@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+
+set(_odx_sock "@ODX_BUILD_SOCKET_ADAPTER@")
+set(_odx_ser "@ODX_BUILD_SERIAL_ADAPTER@")
+if(_odx_sock OR _odx_ser)
+    find_dependency(Threads)
+endif()
+unset(_odx_sock)
+unset(_odx_ser)
+
+include("${CMAKE_CURRENT_LIST_DIR}/OrdatrixTargets.cmake")
+
+foreach(_odx_comp IN LISTS ${CMAKE_FIND_PACKAGE_NAME}_FIND_COMPONENTS)
+    if(TARGET "ordatrix::${_odx_comp}")
+        set(${CMAKE_FIND_PACKAGE_NAME}_${_odx_comp}_FOUND TRUE)
+    else()
+        set(${CMAKE_FIND_PACKAGE_NAME}_${_odx_comp}_FOUND FALSE)
+    endif()
+endforeach()
+unset(_odx_comp)
+
+check_required_components(${CMAKE_FIND_PACKAGE_NAME})

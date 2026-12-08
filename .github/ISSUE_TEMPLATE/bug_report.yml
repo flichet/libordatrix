@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Bug Report
+description: Report a bug, UB/sanitizer finding, framing defect, or build failure in Ordatrix.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Description
+      description: Clear summary of the unexpected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction Steps / Input Bytes
+      description: Minimal C11/C++20 snippet, CMake preset, or failing hex bytes.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version & Environment
+      description: Version (`1.0.0` / commit), OS, compiler/MCU toolchain.
+    validations:
+      required: true

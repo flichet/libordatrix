@@ -1,0 +1,42 @@
+# Ordatrix (libordatrix) v1.0.0
+
+> Deterministic zero-allocation C11 (`extern "C"`) and header-only C++20 binary protocol library for real-time telemetry, self-describing node catalogs, two-phase `Select-Before-Operate` (`SBO`) commands, and bulk buffer transfers across bare-metal MCUs, RTOS, and Linux/Windows hosts.
+
+## Protocol & Core Architecture
+- **Frame envelope (`64 .. 4096 B` MTU, `512 B` core default):**
+  - `24 B` Little-Endian header (`magic = 0x584F`, `proto_ver = 1`, `msg_type`, `node_id != 0`, `schema_or_cmd`, `boot_id != 0`, `seq_or_req_id`, `tick_ms`, 24-bit `flags | payload_len`, `hdr_crc8` `CRC-8K/3` at byte `23`).
+  - Optional 2-byte Little-Endian `dst_node_id` (`ODX_FLAG_ADDRESSED = 0x0020`, `0xFFFF` broadcast, `0 B` overhead on point-to-point links) + `1/2/4 B` negotiated trailer CRC (`ODX_CRC32C` default, `ODX_CRC8_FAST`, `ODX_CRC16_K4`, `ODX_CRC32_K6`).
+- **Memory & stream model:**
+  - Zero `malloc`/`free`, zero mutable static globals, and zero OS/MCU headers in `include/ordatrix/` and `src/`.
+  - Caller-owned `Bip-Buffer` RX ring (`>= 2 * effective_max_frame`, `1.5 KiB` total RX+TX RAM at `512 B` MTU) with `+1 B` sliding resync, two-segment wrap CRC, `rx_assembly_timeout_ms`, and `-Wstack-usage=384 -Werror`.
+- **Catalog, QoS & transfers:**
+  - Live `micro-CBOR` discovery with 64-bit FNV-1a `catalog_hash` in `HELLO` for `0-RTT` reconnect cache reuse, 3-byte SI physical units (`odx_units.h`), and zero-RAM `ODX_ENUM(Type, ...)` dictionaries (`0xFE01..0xFEFF`).
+  - Per-signal `OMG DDS v1.4` `BestEffort` (`KEEP_LAST(1)`) and `Reliable` (`KEEP_ALL`, `ODX_LINK_RELIABLE`) routing, `Send-on-Delta` (`PETC`), single-frame `ODX_MSG_BUF_SINGLE` (`0x44`), and chunked `BLOB` streaming up to `268 435 451 B`.
+
+## Declarative Application API
+- **C11 (`include/ordatrix/odx_link_opts.h`):** `ODX_LINK_STATIC`, `ODX_START_PIPE`, `ODX_START_DUAL`, `odx_param`, `odx_param_range`, `odx_param_enum`, `odx_stream`, `odx_stream_enum`, `odx_stream_rx`, `odx_stream_rx_enum`, `odx_cmd`, `odx_buf`, `odx_blob`, `odx_push`, `odx_push_enum`, `odx_set`, `odx_set_enum`, `odx_get`, `odx_call`, `odx_send`, `odx_send_reader`, `odx_poll`, `odx_status_str`, plus `odx_ota_bind`, `odx_ota_bind_commit`, `odx_persist_bind`, and `odx_scope_send`.
+- **C++20 (`namespace odx`):** uniform `param`, `stream`, `stream_rx`, `cmd`, `buf_bind`, `blob_bind_sink`, `set_unit`, `push`, `log`, `poll()`, non-blocking `*_async`, and synchronous host `set` / `get<T>` / `get_or<T>` / `call` / `send` / `send_reader` / `to_string` across `Link`, `SocketLink`, `SerialLink`, `AmpShmLink`, `Rs422Node`, `Rs485Node`, `NetxDuoNode`, `Stm32f7Rs485Node`, and `Stm32f7Rs422Node`.
+
+## CMake Targets & Cortex-M7 `-Os` Footprint (CI Toolchain, `0 B` Core RAM)
+- **Core:** `ordatrix::ordatrix` (`53 096 B` Flash with `64 B` CRC table / `54 166 B` with `1 KiB` CRC table, `0 B` RAM; Cortex-M0+ `56 666 B` / `57 732 B`; Host x86-64 `80 902 B` / `81 983 B`), `ordatrix::cpp` (header-only C++20).
+- **Optional Embedded Modules (`cmake/modules.cmake`, `0 B` RAM, `0 B` when unlinked):**
+  - `ordatrix::router{_cpp}` (`2 432 B`): multi-port `dst_node_id` router without payload copy.
+  - `ordatrix::arq{_cpp}` (`4 476 B`): Selective-Repeat `Micro-ARQ` (`W = 1..8`, `AQ` framing, `SACK`).
+  - `ordatrix::rs485{_cpp}` (`5 062 B`): half-duplex `RS-485` (`DE`/`TC`, echo suppression, boot log capture) & full-duplex `RS-422`.
+  - `ordatrix::scope{_cpp}` (`1 720 B`): pre-trigger circular RAM oscilloscope (`XOSP`).
+  - `ordatrix::persist{_cpp}` (`1 622 B`): dual-slot A/B non-volatile parameter store (`OXNV`).
+  - `ordatrix::ota{_cpp}` (`1 106 B`): headerless streaming OTA receiver (MCUboot / raw / FPGA) + `SBO` activation.
+- **Optional Platform Adapters (`cmake/adapters.cmake`):**
+  - `ordatrix::socket{_cpp}` (`SocketLink`, `1472 / 1460 B` defaults), `ordatrix::serial{_cpp}` (`SerialLink`).
+  - `ordatrix::amp_shm{_cpp}` (`1 436 B` M7 `-Os`, `0 B` RAM, lock-free Shared-SRAM SPSC rings + `AmpShmLink`).
+  - `ordatrix::crc_stm32{_cpp}` (`954 B` Flash / `4 B` `.bss`), `ordatrix::crc_arm_acle{_cpp}` (`176 B` Flash / `0 B` RAM).
+  - `ordatrix::threadx{_cpp}` (`1 257 B`), `ordatrix::netxduo{_cpp}` (`2 870 B`), `ordatrix::stm32f7{_cpp}` (`1 604 B`).
+
+## Key Public Headers & Verification
+- Headers: `ordatrix.h` / `ordatrix.hpp`, `odx_io.h`, `odx_crc.h`, `odx_frame.h`, `odx_dgram.h`, `odx_session.h`, `odx_link.h`, `odx_link_opts.h`, `odx_xfer.h`, `odx_enum.h`, `odx_units.h`, `odx_user.h` (`-DODX_USER_FILE=...`).
+- Verification: `304` CTest suites (`dev`, `release -O3`, `asan-ubsan`, `45` `TSan` suites, `31` `QEMU` ARM/AArch64 tests), `9` `libFuzzer` targets, `99.35%` line / `95.39%` branch LLVM C11 core coverage, `doxygen Doxyfile` (`WARN_AS_ERROR = YES`), `check_clean_room.py`, `measure_footprint.py --check-zero-ram`, and `ci_local.py`.
+
+## Canonical Links & Maintainer
+- [English Overview](README.md) · [Russian Overview](README.ru.md) · [Wire Specification](docs/wire_spec.md) · [Integration Guide](docs/integration_guide.md) · [Roadmap](docs/road_map.md) · [Wireshark Dissector](tools/wireshark_odx.lua)
+- [MCU Quickstart](examples/mcu_quickstart.c) · [Serial Quickstart](examples/serial_quickstart.cpp) · [Socket Quickstart](examples/pc_quickstart.cpp)
+- Author & Maintainer: Andrey Sablin (`@flichet`) — `flichet@gmail.com` — https://github.com/flichet/libordatrix — Apache-2.0 (`LICENSE`, `NOTICE`)

@@ -1,0 +1,30 @@
+cff-version: 1.2.0
+message: "If you use Ordatrix (libordatrix) in research, industrial automation, or firmware, please cite it using this metadata."
+title: "Ordatrix (libordatrix): Deterministic Zero-Allocation C11/C++20 Binary Telemetry, RPC & Black-Channel Library"
+version: "1.0.0"
+date-released: "2026-12-01"
+license: "Apache-2.0"
+repository-code: "https://github.com/flichet/libordatrix"
+url: "https://github.com/flichet/libordatrix"
+authors:
+  - family-names: "Sablin"
+    given-names: "Andrey"
+    alias: "flichet"
+    email: "flichet@gmail.com"
+keywords:
+  - embedded-systems
+  - c11
+  - cpp20
+  - telemetry
+  - rpc
+  - black-channel
+  - iec-61508
+  - iec-61784-3
+  - micro-cbor
+  - crc32c
+  - zero-allocation
+  - arm-cortex-m
+  - shared-sram
+  - rs-485
+  - selective-repeat-arq
+  - ota

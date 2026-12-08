@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+PROJECT_NAME           = "Ordatrix"
+PROJECT_NUMBER         = 1.0.0
+PROJECT_BRIEF          = "Deterministic zero-allocation C11/C++20 binary protocol"
+OUTPUT_DIRECTORY       = build-docs
+INPUT                  = include adapters/host_common/include adapters/socket/include adapters/serial/include adapters/crc_arm_acle/include adapters/crc_stm32/include adapters/amp_shm/include adapters/router/include adapters/arq/include adapters/rs485/include adapters/scope/include adapters/persist/include adapters/ota/include adapters/threadx/include adapters/netxduo/include adapters/stm32f7/include docs examples/platforms/stm32h7_eth_zerocopy/README.md examples/platforms/stm32_rs485_pwm_sync/README.md examples/platforms/amp_linux_bridge/README.md
+INCLUDE_PATH           = tests/mocks/threadx tests/mocks/netxduo tests/mocks/stm32f7
+FILE_PATTERNS          = *.h *.hpp *.md
+RECURSIVE              = YES
+GENERATE_HTML          = YES
+GENERATE_LATEX         = NO
+EXTRACT_ALL            = NO
+WARN_IF_UNDOCUMENTED   = YES
+WARN_IF_DOC_ERROR      = YES
+WARN_NO_PARAMDOC       = NO
+WARN_AS_ERROR          = YES
+ENABLE_PREPROCESSING   = YES
+MACRO_EXPANSION        = YES
+EXPAND_ONLY_PREDEF     = YES
+INLINE_INHERITED_MEMB  = YES
+PREDEFINED             = ODX_DOXYGEN=1 \
+                         "ODX_STATIC_ASSERT(c,m)=" \
+                         "ODX_NO_ALIGN_SANITIZE="
+EXPAND_AS_DEFINED      = ODX_LINK_DEF_PARAM_INT ODX_CPP_DEF_SCALAR_TRAIT ODX_CPP_DEF_NARROW_TRAIT ODX_CPP_SCALAR_OVL_
+MARKDOWN_SUPPORT       = YES
+QUIET                  = YES

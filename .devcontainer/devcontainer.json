@@ -1,0 +1,16 @@
+{
+  "name": "Ordatrix C11/C++20 CI Environment (Ubuntu 24.04 LP64)",
+  "build": {
+    "dockerfile": "Dockerfile"
+  },
+  "remoteUser": "ubuntu",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "llvm-vs-code-extensions.vscode-clangd",
+        "ms-vscode.cmake-tools"
+      ]
+    }
+  },
+  "postCreateCommand": "python3 scripts/check_clean_room.py"
+}

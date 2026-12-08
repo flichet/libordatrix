@@ -1,0 +1,287 @@
+# SPDX-License-Identifier: Apache-2.0
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  hygiene:
+    name: Clean-Room Hygiene & Docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install hygiene tools
+        run: |
+          SUDO=""; if [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
+          $SUDO apt-get update
+          $SUDO apt-get install -y --no-install-recommends python3 lua5.4 doxygen graphviz cppcheck
+          $SUDO apt-get install -y --no-install-recommends clang-format-18 || $SUDO apt-get install -y --no-install-recommends clang-format
+      - name: Run Clean-Room Gate
+        run: python3 scripts/check_clean_room.py
+      - name: Verify clang-format conformance
+        run: |
+          CFMT="$(command -v clang-format-18 || command -v clang-format)"
+          git ls-files -z '*.c' '*.h' '*.cpp' '*.hpp' | xargs -0 "$CFMT" --dry-run --Werror
+      - name: Run cppcheck on C11 core and MCU modules
+        run: |
+          cppcheck --error-exitcode=2 --inline-suppr --std=c11 --language=c \
+            --enable=warning,performance,portability \
+            --suppress=missingIncludeSystem --suppress=unusedStructMember \
+            -I include -I src \
+            -I adapters/router/include -I adapters/arq/include -I adapters/rs485/include \
+            -I adapters/scope/include -I adapters/persist/include -I adapters/ota/include \
+            -I adapters/crc_stm32/include -I adapters/crc_arm_acle/include -I adapters/amp_shm/include \
+            -I adapters/threadx/include -I adapters/netxduo/include -I adapters/stm32f7/include \
+            -I tests/mocks/threadx -I tests/mocks/netxduo -I tests/mocks/stm32f7 \
+            src adapters/router/src adapters/arq/src adapters/rs485/src \
+            adapters/scope/src adapters/persist/src adapters/ota/src \
+            adapters/crc_stm32/src adapters/crc_arm_acle/src adapters/amp_shm/src \
+            adapters/threadx/src adapters/netxduo/src adapters/stm32f7/src
+      - name: Check Wireshark Lua dissector syntax
+        run: luac5.4 -p tools/wireshark_odx.lua
+      - name: Build Doxygen API documentation (-Werror)
+        run: doxygen Doxyfile
+
+  linux-gcc-and-packaging:
+    name: Linux GCC, Coverage, Consumers & Packaging
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain and build tools
+        run: |
+          SUDO=""; if [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
+          $SUDO apt-get update
+          $SUDO apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build python3 pkg-config
+      - name: Configure, build & test (dev preset)
+        run: |
+          cmake --preset dev
+          cmake --build --preset dev -j
+          ctest --preset dev --output-on-failure --timeout 60
+      - name: Configure, build & test (release preset)
+        run: |
+          cmake --preset release
+          cmake --build --preset release -j
+          ctest --preset release --output-on-failure --timeout 60
+      - name: GCC gcov coverage gate (>=98% lines, >=95% C11 branches)
+        run: |
+          cmake -S . -B build-gcc-cov -G Ninja -DCMAKE_BUILD_TYPE=Debug -DODX_ENABLE_COVERAGE=ON
+          cmake --build build-gcc-cov --target coverage -j
+      - name: Verify install (Components, Unity exclusion, add_subdirectory, pkg-config & CPack)
+        run: |
+          rm -rf /tmp/odx-install /tmp/odx-consumer /tmp/odx-subproj
+          cmake --install build-release --prefix /tmp/odx-install
+          if find /tmp/odx-install -iname '*unity*' | grep -q .; then
+            echo "Unity leaked into install prefix!" >&2
+            find /tmp/odx-install -iname '*unity*' >&2
+            exit 1
+          fi
+          PC_DIR="$(dirname "$(find /tmp/odx-install -name 'ordatrix.pc' | head -n1)")"
+          for mod in "" "-router" "-arq" "-rs485" "-scope" "-persist" "-ota" "-socket" "-serial" "-amp-shm" "-crc-stm32" "-crc-arm-acle"; do
+            PKG_CONFIG_PATH="$PC_DIR" pkg-config --exists --cflags --libs "ordatrix${mod}" >/dev/null
+          done
+          mkdir -p /tmp/odx-consumer /tmp/odx-subproj
+          cat > /tmp/odx-consumer/main.cpp << 'EOF'
+          #include "ordatrix/ordatrix.hpp"
+          #include "ordatrix/odx_router.h"
+          #include "ordatrix/odx_arq.h"
+          #include "ordatrix/odx_rs485.h"
+          #include "ordatrix/odx_scope.h"
+          #include "ordatrix/odx_persist.h"
+          #include "ordatrix/odx_ota.h"
+          int main() { return odx_version_string() ? 0 : 1; }
+          EOF
+          cat > /tmp/odx-consumer/CMakeLists.txt << 'EOF'
+          cmake_minimum_required(VERSION 3.22)
+          project(odx_consumer LANGUAGES C CXX)
+          find_package(Ordatrix 1.0.0 EXACT CONFIG REQUIRED COMPONENTS
+            ordatrix cpp router router_cpp arq arq_cpp rs485 rs485_cpp
+            scope scope_cpp persist persist_cpp ota ota_cpp
+            socket socket_cpp serial serial_cpp amp_shm amp_shm_cpp
+            crc_stm32 crc_stm32_cpp crc_arm_acle crc_arm_acle_cpp)
+          add_executable(consumer main.cpp)
+          target_link_libraries(consumer PRIVATE
+            ordatrix::ordatrix ordatrix::cpp
+            ordatrix::router ordatrix::router_cpp
+            ordatrix::arq ordatrix::arq_cpp
+            ordatrix::rs485 ordatrix::rs485_cpp
+            ordatrix::scope ordatrix::scope_cpp
+            ordatrix::persist ordatrix::persist_cpp
+            ordatrix::ota ordatrix::ota_cpp
+            ordatrix::socket ordatrix::socket_cpp
+            ordatrix::serial ordatrix::serial_cpp
+            ordatrix::amp_shm ordatrix::amp_shm_cpp
+            ordatrix::crc_stm32 ordatrix::crc_stm32_cpp
+            ordatrix::crc_arm_acle ordatrix::crc_arm_acle_cpp)
+          EOF
+          cmake -S /tmp/odx-consumer -B /tmp/odx-consumer/build -G Ninja \
+            -DCMAKE_PREFIX_PATH=/tmp/odx-install
+          cmake --build /tmp/odx-consumer/build -j
+          /tmp/odx-consumer/build/consumer
+          cp /tmp/odx-consumer/main.cpp /tmp/odx-subproj/main.cpp
+          cat > /tmp/odx-subproj/CMakeLists.txt << 'EOF'
+          cmake_minimum_required(VERSION 3.22)
+          project(odx_subproj LANGUAGES C CXX)
+          add_subdirectory("${ODX_SRC_DIR}" ordatrix_sub)
+          if(TARGET test_smoke OR TARGET fuzz_odx_cbor OR TARGET bench_core)
+            message(FATAL_ERROR "Dev targets leaked into add_subdirectory consumer!")
+          endif()
+          add_executable(subconsumer main.cpp)
+          target_link_libraries(subconsumer PRIVATE
+            ordatrix::ordatrix ordatrix::cpp
+            ordatrix::router_cpp ordatrix::arq_cpp ordatrix::rs485_cpp
+            ordatrix::scope_cpp ordatrix::persist_cpp ordatrix::ota_cpp
+            ordatrix::socket ordatrix::socket_cpp
+            ordatrix::serial ordatrix::serial_cpp
+            ordatrix::amp_shm ordatrix::amp_shm_cpp
+            ordatrix::crc_stm32 ordatrix::crc_stm32_cpp
+            ordatrix::crc_arm_acle ordatrix::crc_arm_acle_cpp)
+          EOF
+          cmake -S /tmp/odx-subproj -B /tmp/odx-subproj/build -G Ninja "-DODX_SRC_DIR=$PWD"
+          cmake --build /tmp/odx-subproj/build -j
+          /tmp/odx-subproj/build/subconsumer
+          (cd build-release && cpack -G TGZ)
+
+  linux-clang-sanitizers-fuzz-coverage:
+    name: Linux Clang ASan/UBSan, TSan, Fuzz & Coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Clang, clang-tidy, LLD, LLVM & compiler-rt
+        run: |
+          SUDO=""; if [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
+          $SUDO apt-get update
+          $SUDO apt-get install -y --no-install-recommends clang clang-tidy lld llvm cmake ninja-build python3
+          CLANG_VER="$(clang -dumpversion | cut -d. -f1)"
+          $SUDO apt-get install -y --no-install-recommends "libclang-rt-${CLANG_VER}-dev" \
+            || $SUDO apt-get install -y --no-install-recommends "libclang-common-${CLANG_VER}-dev"
+      - name: ASan + UBSan suite
+        run: |
+          cmake --preset asan-ubsan
+          cmake --build --preset asan-ubsan -j
+          ctest --preset asan-ubsan --output-on-failure --timeout 60
+      - name: clang-tidy static analysis gate
+        run: |
+          clang-tidy -p build-asan-ubsan src/*.c $(ls adapters/*/src/*.c | grep -v odx_serial_win.c) tests/test_cpp.cpp tests/test_flat_api_all_facades.cpp
+      - name: TSan concurrency suite
+        run: |
+          cmake --preset tsan
+          cmake --build --preset tsan -j
+          ctest --preset tsan --output-on-failure --timeout 60 -R "Conc|AmpShm|CppLogAndBlob|SocketLinkAtomic|SerialLinkAtomic|ThreadxAdapter|NetxDuoAdapter|Stm32f7Adapter|OneButtonCpp"
+      - name: libFuzzer smoke runs
+        run: |
+          cmake --preset fuzz
+          cmake --build --preset fuzz -j
+          ctest --preset fuzz --output-on-failure --timeout 60
+      - name: LLVM source-based coverage gate (>=98% lines, >=95% branches)
+        run: |
+          cmake --preset coverage
+          cmake --build --preset coverage -j
+
+  cross-arm:
+    name: Cross-Compile ARM Cortex-M & AArch64 QEMU
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install ARM & AArch64 cross toolchains
+        run: |
+          SUDO=""; if [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
+          $SUDO apt-get update
+          $SUDO apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build python3 \
+            gcc-arm-none-eabi libnewlib-arm-none-eabi binutils-arm-none-eabi \
+            gcc-aarch64-linux-gnu g++-aarch64-linux-gnu qemu-user
+      - name: Bare-metal Cortex-M7 build (-Werror)
+        run: |
+          cmake -S . -B build-arm-m7 -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/arm-none-eabi.cmake \
+            -DODX_ARM_CPU=cortex-m7 -DCMAKE_BUILD_TYPE=MinSizeRel -DODX_WARNINGS_AS_ERRORS=ON \
+            -DODX_THREADX_INCLUDE_DIRS=tests/mocks/threadx \
+            -DODX_NETXDUO_INCLUDE_DIRS=tests/mocks/netxduo \
+            -DODX_STM32F7_INCLUDE_DIRS=tests/mocks/stm32f7
+          cmake --build build-arm-m7 -j
+      - name: Bare-metal Cortex-M0+ build (-Werror)
+        run: |
+          cmake -S . -B build-arm-m0p -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/arm-none-eabi.cmake \
+            -DODX_ARM_CPU=cortex-m0plus -DCMAKE_BUILD_TYPE=MinSizeRel -DODX_WARNINGS_AS_ERRORS=ON \
+            -DODX_THREADX_INCLUDE_DIRS=tests/mocks/threadx \
+            -DODX_NETXDUO_INCLUDE_DIRS=tests/mocks/netxduo \
+            -DODX_STM32F7_INCLUDE_DIRS=tests/mocks/stm32f7
+          cmake --build build-arm-m0p -j
+      - name: Measure static Flash/RAM footprint
+        run: python3 scripts/measure_footprint.py --check-zero-ram
+      - name: AArch64 ARMv8+CRC build & QEMU smoke tests
+        run: |
+          cmake -S . -B build-aarch64 -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/aarch64-linux-gnu.cmake \
+            -DCMAKE_BUILD_TYPE=Release -DODX_WARNINGS_AS_ERRORS=ON \
+            -DODX_BUILD_EXAMPLES=OFF -DODX_BUILD_FUZZ=OFF -DODX_BUILD_BENCHMARKS=OFF
+          cmake --build build-aarch64 --target \
+            test_smoke test_core test_crc_adapters test_crc_adapters_cpp \
+            test_amp_shm_c11 test_stm32h7_showcase_mock \
+            test_router_c11 test_router_cpp test_arq_c11 test_arq_blob_cpp \
+            test_rs485_multidrop test_rs485_cpp \
+            test_mcu_modules_c11 test_module_security_c11 test_mcu_modules_cpp -j
+          ctest --test-dir build-aarch64 --output-on-failure --timeout 60 \
+            -R "^(test_smoke|test_core|test_crc_adapters|(CrcArmAcleStandaloneCpp|CrcStm32StandaloneCpp)\\..*|test_amp_shm_c11|test_stm32h7_showcase_mock|test_router_c11|test_arq_c11|test_rs485_multidrop|test_mcu_modules_c11|test_module_security_c11|(RouterCpp|ArqBlobCpp|Rs485Cpp|McuModulesCpp)\\..*)$"
+
+  windows-msvc:
+    name: Windows MSVC
+    if: github.server_url == 'https://github.com'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Configure, build & test (MSVC Release)
+        shell: bash
+        run: |
+          cmake -S . -B build-msvc -DCMAKE_BUILD_TYPE=Release -DODX_WARNINGS_AS_ERRORS=ON
+          cmake --build build-msvc --config Release --parallel
+          ctest --test-dir build-msvc -C Release --output-on-failure --timeout 60
+      - name: Smoke tests with MSVC ASan (-DODX_ENABLE_SANITIZERS=ON)
+        shell: bash
+        run: |
+          cmake -S . -B build-msvc-asan -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DODX_ENABLE_SANITIZERS=ON -DODX_WARNINGS_AS_ERRORS=ON
+          cmake --build build-msvc-asan --config RelWithDebInfo \
+            --target test_smoke test_core test_cpp test_link_peer_latch \
+            test_router_c11 test_router_cpp test_arq_c11 test_arq_blob_cpp \
+            test_rs485_multidrop test_rs485_cpp \
+            test_mcu_modules_c11 test_module_security_c11 test_mcu_modules_cpp --parallel
+          ctest --test-dir build-msvc-asan -C RelWithDebInfo --output-on-failure --timeout 60 \
+            -R "^(test_smoke|test_core|test_link_peer_latch|test_router_c11|test_arq_c11|test_rs485_multidrop|test_mcu_modules_c11|test_module_security_c11|(CppWrapper|RouterCpp|ArqBlobCpp|Rs485Cpp|McuModulesCpp)\\..*)$"
+
+  macos-clang:
+    name: macOS AppleClang
+    if: github.server_url == 'https://github.com'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Configure, build & test (AppleClang Release)
+        run: |
+          cmake -S . -B build-macos -DCMAKE_BUILD_TYPE=Release -DODX_WARNINGS_AS_ERRORS=ON
+          cmake --build build-macos --parallel
+          ctest --test-dir build-macos --output-on-failure --timeout 60
